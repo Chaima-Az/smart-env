@@ -1,0 +1,110 @@
+name: smart-env
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: se-mosquitto
+    restart: unless-stopped
+    environment:
+      - MQTT_USER_SIM=${MQTT_USER_SIM}
+      - MQTT_PASS_SIM=${MQTT_PASS_SIM}
+      - MQTT_USER_GW=${MQTT_USER_GW}
+      - MQTT_PASS_GW=${MQTT_PASS_GW}
+      - MQTT_USER_PF=${MQTT_USER_PF}
+      - MQTT_PASS_PF=${MQTT_PASS_PF}
+    command: >
+      sh -c "rm -f /mosquitto/config/passwd &&
+             mosquitto_passwd -b -c /mosquitto/config/passwd $$MQTT_USER_SIM $$MQTT_PASS_SIM &&
+             mosquitto_passwd -b /mosquitto/config/passwd $$MQTT_USER_GW $$MQTT_PASS_GW &&
+             mosquitto_passwd -b /mosquitto/config/passwd $$MQTT_USER_PF $$MQTT_PASS_PF &&
+             chown mosquitto:mosquitto /mosquitto/config/passwd &&
+             chmod 600 /mosquitto/config/passwd &&
+             exec mosquitto -c /mosquitto/config/mosquitto.conf"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl.conf:/mosquitto/config/acl.conf:ro
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 1883 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  influxdb:
+    image: influxdb:2.7
+    container_name: se-influxdb
+    restart: unless-stopped
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUX_USER}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUX_PASS}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUX_ORG}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUX_BUCKET}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN}
+    ports: ["8086:8086"]
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  simulator:
+    build: ./simulator
+    container_name: se-simulator
+    restart: unless-stopped
+    environment:
+      - MQTT_HOST=mosquitto
+      - MQTT_USER_SIM=${MQTT_USER_SIM}
+      - MQTT_PASS_SIM=${MQTT_PASS_SIM}
+    depends_on:
+      mosquitto: { condition: service_healthy }
+
+  nodered-gateway:
+    build: ./nodered
+    image: smartenv-nodered
+    container_name: se-gateway
+    restart: unless-stopped
+    environment:
+      - TZ=Africa/Casablanca
+      - MQTT_USER_GW=${MQTT_USER_GW}
+      - MQTT_PASS_GW=${MQTT_PASS_GW}
+      - NODERED_CREDENTIAL_SECRET=${NODERED_CREDENTIAL_SECRET}
+      - NR_ADMIN_USER=${NR_ADMIN_USER}
+      - NR_ADMIN_HASH=${NR_ADMIN_HASH}
+      - NR_UI_USER=${NR_UI_USER}
+      - NR_UI_HASH=${NR_UI_HASH}
+    volumes: ["./nodered-gateway/data:/data"]
+    ports: ["127.0.0.1:1881:1880"]
+    depends_on:
+      mosquitto: { condition: service_healthy }
+
+  nodered-platform:
+    build: ./nodered
+    image: smartenv-nodered
+    container_name: se-platform
+    restart: unless-stopped
+    environment:
+      - TZ=Africa/Casablanca
+      - MQTT_USER_PF=${MQTT_USER_PF}
+      - MQTT_PASS_PF=${MQTT_PASS_PF}
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+      - INFLUX_ORG=${INFLUX_ORG}
+      - INFLUX_BUCKET=${INFLUX_BUCKET}
+      - NODERED_CREDENTIAL_SECRET=${NODERED_CREDENTIAL_SECRET}
+      - NR_ADMIN_USER=${NR_ADMIN_USER}
+      - NR_ADMIN_HASH=${NR_ADMIN_HASH}
+      - NR_UI_USER=${NR_UI_USER}
+      - NR_UI_HASH=${NR_UI_HASH}
+    volumes: ["./nodered-platform/data:/data"]
+    ports: ["1880:1880"]
+    depends_on:
+      mosquitto: { condition: service_healthy }
+      influxdb:  { condition: service_healthy }
+
+volumes:
+  mosquitto-data:
+  influxdb-data:
+  influxdb-config:

@@ -1,0 +1,4 @@
+.env
+nodered-*/data/node_modules
+nodered-*/data/.npm
+nodered-*/data/.config*
